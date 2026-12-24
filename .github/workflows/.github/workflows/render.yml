@@ -1,0 +1,50 @@
+name: render
+on: workflow_dispatch
+jobs:
+  part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        i: [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: unzip -q kalam_render.zip
+      - run: npm ci
+      - run: npx remotion browser ensure
+      - name: render part
+        run: |
+          TOTAL=$(node -p "require('./projects/kalam/final.json').shots.shots.reduce((a,s)=>a+s.frames,0)")
+          SIZE=$(( (TOTAL + 19) / 20 ))
+          START=$(( ${{ matrix.i }} * SIZE ))
+          END=$(( START + SIZE - 1 ))
+          if [ $END -ge $TOTAL ]; then END=$(( TOTAL - 1 )); fi
+          NAME=$(printf "part%02d" ${{ matrix.i }})
+          npx remotion render src/index.ts Final out/$NAME.mp4 --props=projects/kalam/final.json --frames=$START-$END --muted --gl=swangle --crf=18 --concurrency=2 --timeout=180000
+      - uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.i }}
+          path: out/*.mp4
+  join:
+    needs: part
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -q kalam_render.zip
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: part-*
+          path: parts
+          merge-multiple: true
+      - run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          for f in parts/part*.mp4; do echo "file '$f'" >> list.txt; done
+          ffmpeg -f concat -safe 0 -i list.txt -i public/audio/kalam.mp3 -map 0:v -map 1:a -c:v copy -c:a aac -b:a 192k kalam.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kalam-video
+          path: kalam.mp4
